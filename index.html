@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title> CosmoRoyal - Sardor Edition</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Arial', sans-serif; }
+        
+        #hand-canvas-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 200px;
+            height: 150px;
+            border: 1px solid rgba(255, 204, 136, 0.4);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #050505;
+            transform: scaleX(-1);
+            z-index: 100;
+        }
+
+        #start-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            color: #ffcc88;
+            cursor: pointer;
+        }
+
+        .start-btn {
+            padding: 15px 30px;
+            font-size: 1.5rem;
+            background: transparent;
+            border: 2px solid #ffcc88;
+            color: #ffcc88;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+
+        .start-btn:hover {
+            background: #ffcc88;
+            color: #000;
+        }
+
+        canvas.output_canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        video#input_video { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="start-overlay" onclick="startApp()">
+    <button class="start-btn">Kamerani ishga tushirish</button>
+    <p style="margin-top: 20px;"> Iltimos kameraga ruxsat bering</p>
+</div>
+
+<video id="input_video"></video>
+<div id="hand-canvas-container">
+    <canvas class="output_canvas"></canvas>
+</div>
+
+<script>
+    let scene, camera, renderer, particleSystem, nameSystem;
+    const particleCount = 40000;
+    const nameParticleCount = 8000; 
+    
+    let targetPositions = [];
+    let randomPositions = [];
+    let nameTargetPositions = [];
+    let nameRandomPositions = [];
+    
+    let gatherFactor = 0; 
+    let currentSpeed = 0.15; 
+    let targetRotationX = 0;
+    let targetRotationY = 0;
+    let targetZoom = 500;
+    
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementsByClassName('output_canvas')[0];
+    const canvasCtx = canvasElement.getContext('2d');
+
+    function initThree() {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 4000);
+        camera.position.z = 500;
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        const geometry = new THREE.BufferGeometry();
+        const posArray = new Float32Array(particleCount * 3);
+        
+        for (let i = 0; i < particleCount; i++) {
+            let x, y, z;
+            if (i < particleCount * 0.7) {
+                const phi = Math.acos(-1 + (2 * i) / (particleCount * 0.7));
+                const theta = Math.sqrt(particleCount * 0.7 * Math.PI) * phi;
+                const r = 110;
+                x = r * Math.sin(phi) * Math.cos(theta);
+                y = r * Math.sin(phi) * Math.sin(theta);
+                z = r * Math.cos(phi);
+            } else {
+                const r = 160 + Math.random() * 80;
+                const theta = Math.random() * Math.PI * 2;
+                x = r * Math.cos(theta);
+                y = (Math.random() - 0.5) * 4;
+                z = r * Math.sin(theta);
+            }
+            targetPositions.push(x, y, z);
+            
+            const rx = (Math.random() - 0.5) * 2500;
+            const ry = (Math.random() - 0.5) * 2500;
+            const rz = (Math.random() - 0.5) * 2500;
+            randomPositions.push(rx, ry, rz);
+
+            posArray[i * 3] = rx;
+            posArray[i * 3 + 1] = ry;
+            posArray[i * 3 + 2] = rz;
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const material = new THREE.PointsMaterial({
+            size: 1.3,
+            color: 0xffcc88,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending
+        });
+
+        particleSystem = new THREE.Points(geometry, material);
+        scene.add(particleSystem);
+
+        createNameParticles();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    }
+
+    function createNameParticles() {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 600;
+        canvas.height = 200;
+        
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 120px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('SARDOR', 300, 130);
+        
+        const imageData = ctx.getImageData(0, 0, 600, 200).data;
+        const nameGeometry = new THREE.BufferGeometry();
+        const namePosArray = new Float32Array(nameParticleCount * 3);
+        
+        for (let i = 0; i < nameParticleCount; i++) {
+            let found = false;
+            let x, y;
+            while(!found) {
+                x = Math.floor(Math.random() * 600);
+                y = Math.floor(Math.random() * 200);
+                if(imageData[(y * 600 + x) * 4] > 128) {
+                    found = true;
+                }
+            }
+            
+            const tx = (x - 300) * 0.8;
+            const ty = (100 - y) * 0.8 - 250; 
+            const tz = 0;
+            
+            nameTargetPositions.push(tx, ty, tz);
+            
+            const rx = (Math.random() - 0.5) * 3000;
+            const ry = (Math.random() - 0.5) * 3000;
+            const rz = (Math.random() - 0.5) * 3000;
+            nameRandomPositions.push(rx, ry, rz);
+            
+            namePosArray[i * 3] = rx;
+            namePosArray[i * 3 + 1] = ry;
+            namePosArray[i * 3 + 2] = rz;
+        }
+        
+        nameGeometry.setAttribute('position', new THREE.BufferAttribute(namePosArray, 3));
+        const nameMaterial = new THREE.PointsMaterial({
+            size: 1.5,
+            color: 0xffaa44,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending
+        });
+        
+        nameSystem = new THREE.Points(nameGeometry, nameMaterial);
+        scene.add(nameSystem);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        const positions = particleSystem.geometry.attributes.position.array;
+        const namePositions = nameSystem.geometry.attributes.position.array;
+        
+        const dynamicSpeed = gatherFactor > 0.5 ? currentSpeed * 1.5 : 0.1;
+
+        for (let i = 0; i < particleCount; i++) {
+            const i3 = i * 3;
+            const tx = THREE.MathUtils.lerp(randomPositions[i3], targetPositions[i3], gatherFactor);
+            const ty = THREE.MathUtils.lerp(randomPositions[i3+1], targetPositions[i3+1], gatherFactor);
+            const tz = THREE.MathUtils.lerp(randomPositions[i3+2], targetPositions[i3+2], gatherFactor);
+
+            positions[i3] += (tx - positions[i3]) * dynamicSpeed;
+            positions[i3+1] += (ty - positions[i3+1]) * dynamicSpeed;
+            positions[i3+2] += (tz - positions[i3+2]) * dynamicSpeed;
+        }
+
+        for (let i = 0; i < nameParticleCount; i++) {
+            const i3 = i * 3;
+            const tx = THREE.MathUtils.lerp(nameRandomPositions[i3], nameTargetPositions[i3], gatherFactor);
+            const ty = THREE.MathUtils.lerp(nameRandomPositions[i3+1], nameTargetPositions[i3+1], gatherFactor);
+            const tz = THREE.MathUtils.lerp(nameRandomPositions[i3+2], nameTargetPositions[i3+2], gatherFactor);
+
+            namePositions[i3] += (tx - namePositions[i3]) * dynamicSpeed;
+            namePositions[i3+1] += (ty - namePositions[i3+1]) * dynamicSpeed;
+            namePositions[i3+2] += (tz - namePositions[i3+2]) * dynamicSpeed;
+        }
+
+        particleSystem.geometry.attributes.position.needsUpdate = true;
+        nameSystem.geometry.attributes.position.needsUpdate = true;
+        
+        const groupRotationY = (targetRotationY - particleSystem.rotation.y) * 0.05;
+        const groupRotationX = (targetRotationX - particleSystem.rotation.x) * 0.05;
+        
+        particleSystem.rotation.y += groupRotationY;
+        particleSystem.rotation.x += groupRotationX;
+        nameSystem.rotation.y += groupRotationY;
+        nameSystem.rotation.x += groupRotationX;
+
+        camera.position.z += (targetZoom - camera.position.z) * 0.05;
+
+        renderer.render(scene, camera);
+    }
+
+    function onResults(results) {
+        canvasCtx.save();
+        canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        
+        if (results.multiHandLandmarks && results.multiHandedness) {
+            for (let index = 0; index < results.multiHandLandmarks.length; index++) {
+                const landmarks = results.multiHandLandmarks[index];
+                const label = results.multiHandedness[index].label;
+
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#ffcc88', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#ffffff', lineWidth: 0.5, radius: 2});
+
+                if (label === "Right") {
+                    const tip = landmarks[8];
+                    const base = landmarks[0];
+                    const dist = Math.sqrt(Math.pow(tip.x - base.x, 2) + Math.pow(tip.y - base.y, 2));
+                    
+                    let targetFactor = dist < 0.25 ? 1 : 0;
+                    let factorDiff = Math.abs(targetFactor - gatherFactor);
+                    
+                    currentSpeed = THREE.MathUtils.clamp(factorDiff * 0.8 + 0.05, 0.05, 0.4); 
+                    gatherFactor = THREE.MathUtils.lerp(gatherFactor, targetFactor, 0.15);
+                } 
+                
+                if (label === "Left") {
+                    const palm = landmarks[9];
+                    targetRotationY = (palm.x - 0.5) * 6;
+                    targetRotationX = (palm.y - 0.5) * 6;
+
+                    const thumbTip = landmarks[4];
+                    const indexTip = landmarks[8];
+                    const pinchDist = Math.sqrt(Math.pow(thumbTip.x - indexTip.x, 2) + Math.pow(thumbTip.y - indexTip.y, 2));
+                    targetZoom = THREE.MathUtils.mapLinear(pinchDist, 0.05, 0.3, 1000, 150);
+                }
+            }
+        }
+        canvasCtx.restore();
+    }
+
+    const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.7
+    });
+    hands.onResults(onResults);
+
+    const cam = new Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({image: videoElement});
+        },
+        width: 640,
+        height: 480
+    });
+
+    function startApp() {
+        document.getElementById('start-overlay').style.display = 'none';
+        cam.start().catch(err => {
+            console.error("Kamera xatosi:", err);
+            document.getElementById('start-overlay').style.display = 'flex';
+            alert("Kameraga ruxsat berilmadi. Iltimos, brauzer sozlamalaridan ruxsat bering.");
+        });
+    }
+
+    window.onload = () => {
+        initThree();
+    };
+</script>
+
+</body>
+</html>
